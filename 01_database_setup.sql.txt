@@ -1,0 +1,79 @@
+----tables
+create table mst_users(
+user_id number primary key,
+user_name varchar2(50)not null unique,
+email varchar2(100)not null unique,
+account_bal number(15,2)default 0.00,
+status varchar2(50) default 'active',
+created_dt date default sysdate
+);
+---rules
+create table mst_rules(
+rule_id number primary key,
+rule_name varchar2(50)unique,
+rule_value number(10,4)
+);
+--payment
+create table trn_payments(
+txn_id number primary key,
+sender_id number not null,
+receiver_id number not null,
+amount number(15,2)not null,
+fee_applied number(15,2),
+txn_status varchar2(20)default 'pending',
+txn_timestamp timestamp default current_timestamp,
+constraint fk_s foreign key(sender_id)references mst_users(user_id),
+constraint fk_r foreign key(receiver_id)references mst_users(user_id)
+);
+---account changes
+create table aud_account_changes(
+audit_id number primary key,
+user_id number,
+old_bal number(15,2),
+new_bal number(15,2),
+change_dt timestamp default current_timestamp);
+---settlement log
+create table trn_settlement_log(
+batch_id number primary key,
+run_date date default sysdate,
+processed_cnt number,
+status varchar2(20)
+);
+---app error 
+create table app_error_log(
+log_id number primary key,
+proc_name varchar2(100),
+err_code number,
+err_msg varchar2(4000),
+log_dt timestamp default current_timestamp
+);
+------sequence
+create sequence seq_user_id start with 101;
+create sequence seq_txn_id start with 50001;
+create sequence seq_rule_id start with 1;
+create sequence seq_audit_id start with 1;
+create sequence seq_batch_id start with 1;
+create sequence seq_log_id start with 1;
+---auto increment trigger
+create or replace trigger trg_user_bi before insert on mst_users for each row 
+begin if :NEW.user_id is null then select seq_user_id.NEXTVAL into:NEW.user_id from dual;
+end if;
+end;
+--
+create or replace trigger trg_txn_bi before insert on trn_payments for each row 
+begin if:NEW.txn_id is null then select seq_txn_id.NEXTVAL into :NEW.txn_id from dual;
+end if;
+end;
+--
+create or replace trigger trg_log_bi before insert on app_error_log for each row
+begin if:NEW.log_id is null then select seq_log_id.NEXTVAL into:NEW.log_id from dual;
+end if;
+end;
+--audit trigger
+create or replace trigger trg_user_bal_audit
+after update of account_bal on mst_users
+for each row
+begin
+insert into aud_account_changes(audit_id,user_id,old_bal,new_bal)
+values(seq_audit_id.NEXTVAL,:OLD.user_id,:OLD.account_bal,:NEW.account_bal);
+end;

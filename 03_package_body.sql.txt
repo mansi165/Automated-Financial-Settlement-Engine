@@ -1,0 +1,64 @@
+-- 2. DEFINE BODY SECOND
+create or replace package body pkg_fin_engine as
+procedure prc_execute_transfer(
+p_src_id in number,
+p_dest_id in number,
+p_amt in number,
+p_msg out varchar2
+) is
+v_bal number;
+v_tax_rate number;
+v_fee number;
+begin
+select rule_value into v_tax_rate from mst_rules where rule_name='SERVICE TAX';
+v_fee := p_amt * v_tax_rate;
+-- Lock source account
+select account_bal into v_bal from mst_users where user_id = p_src_id for update;
+if v_bal < (p_amt + v_fee) then
+p_msg := 'ERR: Insufficient funds (incl. fees)';
+return; -- Semicolon added here
+end if;
+-- Atomic Updates
+update mst_users set account_bal = account_bal - (p_amt + v_fee) where user_id = p_src_id;
+update mst_users set account_bal = account_bal + p_amt where user_id = p_dest_id;
+insert into trn_payments (sender_id, receiver_id, amount, fee_applied, txn_status)
+values(p_src_id, p_dest_id, p_amt, v_fee, 'SUCCESS');
+commit;
+p_msg := 'SUCCESS';
+exception
+when others then
+declare
+-- Capture values into variables first
+v_code number := sqlcode;
+v_errm varchar2(4000) := SQLERRM;
+begin
+rollback;
+p_msg := 'ERR: System Failure';
+ -- Now use the variables in the SQL statement
+insert into app_error_log (proc_name, err_code, err_msg) 
+values ('PRC_EXECUTE_TRANSFER', v_code, v_errm);
+commit;
+end;
+end prc_execute_transfer;
+procedure prc_bulk_settle_daily is
+cursor c_txns is select txn_id from trn_payments where txn_status = 'SUCCESS';
+type t_ids is table of trn_payments.txn_id%type;
+v_list t_ids;
+v_total_processed number := 0;
+begin
+open c_txns;
+loop
+fetch c_txns bulk collect into v_list limit 500; 
+exit when v_list.count = 0;
+forall i in 1..v_list.count
+update trn_payments set txn_status = 'SETTLED' where txn_id = v_list(i);
+v_total_processed := v_total_processed + v_list.count;
+commit;
+end loop;
+close c_txns;
+insert into trn_settlement_log (batch_id, processed_cnt, status)
+values(seq_batch_id.NEXTVAL, v_total_processed, 'SUCCESS');
+commit;
+end prc_bulk_settle_daily;
+end pkg_fin_engine;
+/

@@ -1,0 +1,12 @@
+--package
+-- 1. DEFINE SPECIFICATION FIRST
+create or replace package pkg_fin_engine as
+procedure prc_execute_transfer(
+p_src_id in number,
+p_dest_id in number,
+p_amt in number,
+p_msg out varchar2
+);
+procedure prc_bulk_settle_daily;
+end pkg_fin_engine;
+/

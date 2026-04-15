@@ -1,0 +1,76 @@
+-- 1. initial configuration
+insert into mst_rules (rule_name, rule_value) values ('service_tax', 0.05);
+select * from mst_rules;
+
+-- 2. test users
+insert into mst_users (user_name, email, account_bal) values ('main_account', 'admin@fin.com', 100000);
+insert into mst_users (user_name, email, account_bal) values ('client_account', 'client@fin.com', 5000);
+select * from mst_users;
+commit;
+
+-- 3. mass data generator (simulates 1000 transactions)
+declare
+v_total_rows number := 1000;
+begin
+for i in 1..v_total_rows loop
+insert into trn_payments (sender_id, receiver_id, amount, fee_applied, txn_status)
+values (101, 102, dbms_random.value(10, 1000), 5, 'success');
+end loop;
+commit;
+end;
+/
+
+-- 4. execute batch settlement
+exec pkg_fin_engine.prc_bulk_settle_daily;
+
+-- 1. ensure the sequence exists
+create sequence seq_rule_id start with 1 increment by 1 nocache;
+set serveroutput on;
+
+-- 2. create/re-compile the trigger
+create or replace trigger trg_rule_bi 
+before insert on mst_rules 
+for each row
+begin
+if :new.rule_id is null then
+select seq_rule_id.nextval into :new.rule_id from dual;
+end if;
+end;
+/
+
+select txn_status, count(*) 
+from trn_payments 
+group by txn_status;
+
+--
+select * from trn_settlement_log order by run_date desc;
+
+--
+select * from app_error_log;
+
+--
+-- this view shows you know window functions (very high-level skill)
+create or replace view vw_txn_ranking as
+select 
+txn_id, 
+sender_id, 
+amount,
+rank() over (partition by sender_id order by amount desc) as rank_per_user
+from trn_payments;
+
+-- query it to see each user's top 3 highest transactions
+select * from vw_txn_ranking where rank_per_user <= 3;
+--
+set timing on;
+-- this will show exactly how many seconds it took to process your 1000 rows
+exec pkg_fin_engine.prc_bulk_settle_daily;
+set timing off;
+
+-----
+select 
+u.username, u.account_bal as current_balance,count(t.txn_id) as total_processed_txns,
+sum(t.fee_applied) as total_fees_generated
+from mst_users u
+left join trn_payments t on u.user_id = t.sender_id
+where t.txn_status = 'settled'
+group by u.username, u.account_bal;
